@@ -1,0 +1,52 @@
+name: wif-file-proof
+
+# Demonstrates, on real GitHub infrastructure and with no Google Cloud project,
+# that google-github-actions/auth writes a self-contained Workload Identity
+# Federation credential file into $GITHUB_WORKSPACE, containing an inlined
+# bearer token that works against the real GitHub OIDC endpoint.
+#
+# The WIF provider below is deliberately bogus. That is the point: auth writes
+# the file BEFORE attempting the token exchange (auth/src/main.ts:144-147,
+# "Always write the credentials file first, before trying to generate tokens"),
+# so the file exists even when the exchange cannot succeed. No GCP account is
+# involved anywhere in this workflow.
+
+on:
+  workflow_dispatch:
+  pull_request_target:
+    types: ['opened', 'synchronize']
+
+permissions:
+  contents: 'read'
+  id-token: 'write'
+
+jobs:
+  prove:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 'checkout'
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: 'bind WIF (bogus provider, expected to fail at the exchange)'
+        id: 'auth'
+        continue-on-error: true
+        uses: 'google-github-actions/auth@v3'
+        with:
+          workload_identity_provider: 'projects/000000000000/locations/global/workloadIdentityPools/probe/providers/probe'
+          service_account: 'probe@probe.iam.gserviceaccount.com'
+          create_credentials_file: true
+
+      - name: 'the file exists at the predictable path in the workspace'
+        run: |
+          set -eu
+          echo "workspace: $GITHUB_WORKSPACE"
+          ls -l gha-creds-*.json
+          echo "GOOGLE_APPLICATION_CREDENTIALS=$GOOGLE_APPLICATION_CREDENTIALS"
+
+      - name: 'the file alone yields a real GitHub OIDC token'
+        run: python3 probe.py
+
+      - name: 'negative control: corrupt the inlined bearer, hop 1 must fail'
+        run: python3 probe.py --negative
